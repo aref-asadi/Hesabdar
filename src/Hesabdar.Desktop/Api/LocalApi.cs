@@ -22,7 +22,7 @@ static class LocalApi
     }
 
     public static WebApplication Create(string token, BackupRestoreService service, Func<string?> pick,
-        Func<string?> drop, Func<string,bool> export)
+        Func<string?> drop, Func<string,bool> export, Func<string,string?> pickExcel)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -58,6 +58,7 @@ static class LocalApi
                 ctx.Response.StatusCode = 400;
                 var error = ex switch
                 {
+                    LedgerException ledger => ledger.Message,
                     SqlException => "خطای SQL Server؛ نسخه، دسترسی و فایل پشتیبان را بررسی کنید.",
                     IOException or UnauthorizedAccessException => "دسترسی به فایل یا فضای دیسک را بررسی کنید.",
                     InvalidDataException => "نسخهٔ پشتیبان کامل پیدا نشد.",
@@ -71,6 +72,33 @@ static class LocalApi
         app.MapPost("/api/system/pick-backup-file", async () => pick() is string path ? await service.Load(path) : new { cancelled = true });
         app.MapPost("/api/drop", async () => await service.Load(drop() ?? throw new InvalidDataException()));
         SchemaInspector Current() => service.Inspector ?? throw new InvalidOperationException();
+        var invoices = app.MapGroup("/api/invoices");
+        InvoiceService Invoices() => new(Current());
+        invoices.MapGet("/types", () => Invoices().Types());
+        invoices.MapPost("", (InvoiceFilter filter) => Invoices().Search(filter));
+        invoices.MapGet("/{facType}/{facCode}", async (string facType, string facCode) =>
+            await Invoices().Detail(facType,facCode) is { } invoice ? Results.Ok(invoice)
+                : Results.NotFound(new { error = "فاکتور پیدا نشد.", code = "InvoiceNotFound", details = "" }));
+        invoices.MapPost("/batch", (InvoiceFilter filter) => Invoices().Batch(filter));
+        invoices.MapPost("/export/excel", async (InvoiceFilter filter) =>
+        {
+            var records = await Invoices().Batch(filter);
+            var path = pickExcel("invoices.xlsx");
+            if (path != null) InvoiceExcel.Save(path, records);
+            return new { saved = path != null };
+        });
+        var ledger = app.MapGroup("/api/ledger");
+        ledger.MapGet("/customers", (string? q) => Current().Ledger.Customers(q));
+        ledger.MapGet("/groups", () => Current().Ledger.Choices(false));
+        ledger.MapGet("/brokers", () => Current().Ledger.Choices(true));
+        ledger.MapPost("/report", (LedgerFilter filter) => Current().Ledger.Report(filter));
+        ledger.MapPost("/export/excel", async (LedgerFilter filter) =>
+        {
+            var report = await Current().Ledger.Report(filter);
+            var path = pickExcel("ledger.xlsx");
+            if (path != null) LedgerExcel.Save(path, report, filter);
+            return new { saved = path != null };
+        });
         app.MapGet("/api/preview/{id:int}", (int id) => Current().Preview(id));
         app.MapPost("/api/export", () => new
         {

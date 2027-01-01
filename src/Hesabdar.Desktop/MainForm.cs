@@ -24,7 +24,7 @@ class MainForm : Form
         MinimumSize = new(900, 620);
         Controls.Add(web);
         service = new(root, message => BeginInvoke(() => web.CoreWebView2?.PostWebMessageAsString(message)));
-        app = LocalApi.Create(token, service, Pick, () => Interlocked.Exchange(ref dropped, null), Export);
+        app = LocalApi.Create(token, service, Pick, () => Interlocked.Exchange(ref dropped, null), Export, PickExcel);
         Shown += Start;
         FormClosing += Shutdown;
     }
@@ -35,6 +35,7 @@ class MainForm : Form
         {
             await app.StartAsync();
             var origin = new Uri(app.Urls.Single());
+            Program.ConfigureWebViewLoader();
             await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(root,"WebView")));
             var core = web.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
@@ -72,6 +73,12 @@ class MainForm : Form
     string? Pick() => (string?)Invoke(() =>
     {
         using var dialog = new OpenFileDialog { Filter = "همهٔ فایل‌ها|*.*", AddExtension = false };
+        return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+    });
+
+    string? PickExcel(string filename) => (string?)Invoke(() =>
+    {
+        using var dialog = new SaveFileDialog { Filter = "Excel|*.xlsx", DefaultExt = "xlsx", FileName = filename };
         return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
     });
 
